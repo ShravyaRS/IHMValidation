@@ -40,8 +40,8 @@ dependencies = [
 [project.optional-dependencies]
 sas = ["freesas"]
 cx = ["pyhmmer<0.12.0"]
-em = ["vtk"]
-all = ["freesas", "pyhmmer<0.12.0", "vtk"]
+em = ["vtk", "qscore"]
+all = ["freesas", "pyhmmer<0.12.0", "vtk", "qscore"]
 
 [project.scripts]
 ihm-validator = "ihm_validation.ihm_validator:main"

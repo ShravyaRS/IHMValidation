@@ -65,6 +65,7 @@ from ihm_validation import images
 
 # EMDB
 import va
+from ihm_validation import qscore_utils
 
 # Set global pandas options
 pd.options.mode.chained_assignment = None
@@ -576,15 +577,19 @@ class EMValidation(GetInputInformation):
                     plots_[p] = b64
                 fit_plots['map_model'] = plots_
 
-                plots_ = {}
-                for p in ['x', 'y', 'z']:
-                    fname = glob.glob(str(Path(vapath, f'*cif*.map_scaled_{p}qscoresurface.jpeg')))[0]
-                    b64 = utility.load_img(fname)
-                    plots_[p.upper()] = b64
-
                 fit_plots['model'] = mid
-                fit_plots['map_model_q'] = plots_
-                fit_plots['q_scale'] = images.QSCORE_SCALE
+
+                # Q-score surface plots (only available if VA ran with Chimera)
+                try:
+                    plots_ = {}
+                    for p in ['x', 'y', 'z']:
+                        fname = glob.glob(str(Path(vapath, f'*cif*.map_scaled_{p}qscoresurface.jpeg')))[0]
+                        b64 = utility.load_img(fname)
+                        plots_[p.upper()] = b64
+                    fit_plots['map_model_q'] = plots_
+                    fit_plots['q_scale'] = images.QSCORE_SCALE
+                except (IndexError, FileNotFoundError):
+                    logging.info("Q-score surface plots not available (Chimera not used)")
 
                 plots_ = {}
                 for p in ['x', 'y', 'z']:
@@ -644,13 +649,32 @@ class EMValidation(GetInputInformation):
                 plots_ = self.save_plots(p, title, imageDirName)
                 fit_plots['ai_plot'] = plots_
 
+                # Q-score: try VA JSON first, fall back to pure Python
+                qscore_data = data_.get('qscore')
+                if qscore_data is None:
+                    # Compute Q-score directly using pure Python (no Chimera needed)
+                    cif_files = glob.glob(str(Path(vapath, '*_temp.cif')))
+                    map_files = glob.glob(str(Path(vapath, '*.map')))
+                    if cif_files and map_files:
+                        qscore_data = qscore_utils.compute_qscore(cif_files[0], map_files[0])
+                    elif map_path:
+                        # Use original map path and write a temp CIF
+                        cif_for_q = str(Path(vapath, f'{self.stem}_temp.cif'))
+                        if not os.path.exists(cif_for_q):
+                            cif_for_q = self.mmcif_file
+                        qscore_data = qscore_utils.compute_qscore(cif_for_q, map_path)
+
                 fit_stats[mid]['q_score']['chains'] = {}
-                fit_stats[mid]['q_score']['chains']['All'] = {
-                    'value': data_['qscore']['0']['data']['averageqscore'],
-                    'color': data_['qscore']['0']['data']['averageqscore_color'],
-                }
-                fit_stats[mid]['q_score']['chains'].update(data_['qscore']['0']['data']['chainqscore'])
-                fit_stats[mid]['q_score']['average'] = data_['qscore']['0']['data']['averageqscore']
+                if qscore_data:
+                    fit_stats[mid]['q_score']['chains']['All'] = {
+                        'value': qscore_data['0']['data']['averageqscore'],
+                        'color': qscore_data['0']['data']['averageqscore_color'],
+                    }
+                    fit_stats[mid]['q_score']['chains'].update(qscore_data['0']['data']['chainqscore'])
+                    fit_stats[mid]['q_score']['average'] = qscore_data['0']['data']['averageqscore']
+                else:
+                    logging.warning("Q-score computation not available")
+                    fit_stats[mid]['q_score']['average'] = None
 
             except (FileNotFoundError, OSError, IndexError, KeyError) as e:
                 logging.error(e)
@@ -766,7 +790,7 @@ class EMValidation(GetInputInformation):
                 'va',
                 '-d', tempdir,
                 '-met', str(method),
-                '-run', 'surface', 'inclusion', 'qscore',
+                '-run', 'surface', 'inclusion',
                 '-cl', str(recl),
                 '-s', str(resolution),
                 '-m', Path(mapfn).name,
